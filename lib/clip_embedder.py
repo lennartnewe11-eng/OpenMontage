@@ -38,6 +38,20 @@ _DEVICE: str = "cpu"
 _MODEL_ID = "openai/clip-vit-base-patch32"
 
 
+def _as_tensor(out):
+    """Normalise the return of get_text_features / get_image_features.
+
+    transformers <5 returned a bare tensor of projected features. From
+    transformers 5.x these helpers return a ``BaseModelOutputWithPooling``
+    whose ``pooler_output`` holds the projected 512-d embedding (the
+    projection maps both towers into the shared CLIP space, so this is the
+    same vector the old tensor return carried). Accept either shape so the
+    embedder works across versions.
+    """
+    pooled = getattr(out, "pooler_output", None)
+    return pooled if pooled is not None else out
+
+
 def _load() -> None:
     """Load CLIP model and processor exactly once per process."""
     global _MODEL, _PROCESSOR, _DEVICE
@@ -82,7 +96,7 @@ def embed_images(image_paths: Sequence[Union[str, Path]]) -> np.ndarray:
 
     inputs = _PROCESSOR(images=images, return_tensors="pt").to(_DEVICE)
     with torch.no_grad():
-        features = _MODEL.get_image_features(**inputs)
+        features = _as_tensor(_MODEL.get_image_features(**inputs))
     features = features / features.norm(dim=-1, keepdim=True).clamp_min(1e-8)
     arr = features.cpu().numpy().astype(np.float32, copy=False)
     # Close PIL handles to avoid leaking file handles on Windows
@@ -116,7 +130,7 @@ def embed_texts(texts: Sequence[str]) -> np.ndarray:
         max_length=77,
     ).to(_DEVICE)
     with torch.no_grad():
-        features = _MODEL.get_text_features(**inputs)
+        features = _as_tensor(_MODEL.get_text_features(**inputs))
     features = features / features.norm(dim=-1, keepdim=True).clamp_min(1e-8)
     return features.cpu().numpy().astype(np.float32, copy=False)
 
